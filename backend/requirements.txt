@@ -18,3 +18,4 @@ fpdf2>=2.8.6
 uharfbuzz>=0.53.3
 python-dateutil>=2.8.2
 slowapi>=0.1.9
+requests>=2.31.0

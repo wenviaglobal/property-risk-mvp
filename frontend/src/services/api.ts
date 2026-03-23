@@ -227,4 +227,58 @@ export function getExportUrl(caseId: number, format: 'excel' | 'json' | 'pdf') {
   return `/api/cases/${caseId}/export/${format}`;
 }
 
+// ── Settings ──────────────────────────────────────────────────────────
+
+export interface AppSettings {
+  processing_mode: string;
+  gemini_api_key_set: boolean;
+  gemini_model: string;
+  surya_ocr_url: string;
+  surya_ocr_api_key_set: boolean;
+  surya_ocr_timeout: number;
+  indictrans_url: string;
+  indictrans_api_key_set: boolean;
+  indictrans_timeout: number;
+  tesseract_cmd: string;
+  ocr_dpi: number;
+  max_ocr_pages: number;
+  surya_ocr_available: boolean;
+  indictrans_available: boolean;
+}
+
+export interface SettingsUpdatePayload {
+  processing_mode?: string;
+  gemini_api_key?: string;
+  gemini_model?: string;
+  surya_ocr_url?: string;
+  surya_ocr_api_key?: string;
+  surya_ocr_timeout?: number;
+  indictrans_url?: string;
+  indictrans_api_key?: string;
+  indictrans_timeout?: number;
+  tesseract_cmd?: string;
+  ocr_dpi?: number;
+  max_ocr_pages?: number;
+}
+
+export interface ConnectionTestResult {
+  surya_ocr: { available: boolean; status_code?: number; detail?: unknown; error?: string };
+  indictrans: { available: boolean; status_code?: number; detail?: unknown; error?: string };
+}
+
+export async function getSettings() {
+  const { data } = await api.get<AppSettings>('/settings');
+  return data;
+}
+
+export async function updateSettings(payload: SettingsUpdatePayload) {
+  const { data } = await api.put<AppSettings>('/settings', payload);
+  return data;
+}
+
+export async function testConnections() {
+  const { data } = await api.post<ConnectionTestResult>('/settings/test-connection');
+  return data;
+}
+
 export default api;

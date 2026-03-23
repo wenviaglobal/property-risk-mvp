@@ -36,6 +36,22 @@ class Settings(BaseSettings):
     OCR_DPI: int = 300
     MAX_OCR_PAGES: int = 50
 
+    # ── Processing mode ────────────────────────────────────────────────
+    # "ocr+ai+translate" : Surya OCR → Gemini AI → IndicTrans2 (translate non-English fields)
+    # "ocr+ai"           : Surya OCR → Gemini AI  (no translation step)
+    # "ai"               : PyMuPDF text → Gemini AI only (for digital/text PDFs)
+    PROCESSING_MODE: str = "ocr+ai+translate"
+
+    # ── Surya OCR GPU Service ──────────────────────────────────────────
+    SURYA_OCR_URL: str = "http://139.84.144.69:8010"
+    SURYA_OCR_API_KEY: str = "sk-surya-ocr-12345678"
+    SURYA_OCR_TIMEOUT: int = 120  # seconds per request
+
+    # ── IndicTrans2 Translation Service ────────────────────────────────
+    INDICTRANS_URL: str = "http://139.84.144.69:8011"
+    INDICTRANS_API_KEY: str = "sk-surya-ocr-12345678"
+    INDICTRANS_TIMEOUT: int = 60  # seconds per request
+
     # Processing mode: "sync" processes inline (no Celery needed), "async" requires Celery worker
     SYNC_PROCESSING: bool = True
 

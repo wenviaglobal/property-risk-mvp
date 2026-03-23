@@ -16,6 +16,7 @@ from app.core.database import engine, Base, SessionLocal
 from app.api.upload import router as upload_router
 from app.api.analysis import router as analysis_router
 from app.api.export import router as export_router
+from app.api.settings import router as settings_router
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +67,7 @@ async def request_id_middleware(request: Request, call_next):
 app.include_router(upload_router, prefix="/api", tags=["upload"])
 app.include_router(analysis_router, prefix="/api", tags=["analysis"])
 app.include_router(export_router, prefix="/api", tags=["export"])
+app.include_router(settings_router, prefix="/api", tags=["settings"])
 
 
 @app.get("/api/health")

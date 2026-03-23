@@ -1,6 +1,7 @@
 import { ReactNode, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Upload, FileText, Shield, Menu, X } from 'lucide-react';
+import { LayoutDashboard, Upload, FileText, Shield, Menu, X, Settings } from 'lucide-react';
+import SettingsModal from '../SettingsModal';
 
 const NAV_ITEMS = [
   { path: '/', label: 'Dashboard', icon: LayoutDashboard },
@@ -11,9 +12,13 @@ const NAV_ITEMS = [
 export default function AppLayout({ children }: { children: ReactNode }) {
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   return (
     <div className="min-h-screen bg-slate-50">
+      {/* Settings Modal */}
+      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+
       {/* Header */}
       <header className="bg-white border-b border-slate-200 shadow-sm">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -44,16 +49,35 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                   </Link>
                 );
               })}
+
+              {/* Settings Icon */}
+              <button
+                onClick={() => setSettingsOpen(true)}
+                className="ml-2 p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+                aria-label="Settings"
+                title="Settings"
+              >
+                <Settings className="h-5 w-5" />
+              </button>
             </nav>
 
             {/* Mobile Menu Button */}
-            <button
-              className="sm:hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100"
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              aria-label="Toggle menu"
-            >
-              {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-            </button>
+            <div className="flex items-center gap-1 sm:hidden">
+              <button
+                onClick={() => setSettingsOpen(true)}
+                className="p-2 rounded-lg text-slate-600 hover:bg-slate-100"
+                aria-label="Settings"
+              >
+                <Settings className="h-5 w-5" />
+              </button>
+              <button
+                className="p-2 rounded-lg text-slate-600 hover:bg-slate-100"
+                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+                aria-label="Toggle menu"
+              >
+                {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+              </button>
+            </div>
           </div>
         </div>
 

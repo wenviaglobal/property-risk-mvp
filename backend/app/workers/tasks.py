@@ -238,19 +238,24 @@ def process_case_sync(case_id: int):
 
 
 def _process_document(doc, languages: str) -> tuple:
-    """Process a single document: classify → OCR/extract → Gemini fields."""
+    """Process a single document based on the configured PROCESSING_MODE.
+
+    Modes:
+      "ocr+ai+translate" — Surya OCR → Gemini AI → IndicTrans2 (translate non-English fields)
+      "ocr+ai"           — Surya OCR → Gemini AI
+      "ai"               — PyMuPDF text only → Gemini AI (no OCR step)
+    """
     from app.services.pdf_classifier import get_pdf_classifier, PDFType
-    from app.services.ocr_service import get_ocr_service, PYTESSERACT_AVAILABLE
     from app.services.gemini_service import get_gemini_service
     from app.services.field_extractor import get_extraction_prompt
 
+    mode = settings.PROCESSING_MODE
     pdf_path = Path(doc.file_path)
     classifier = get_pdf_classifier()
     classification = classifier.classify_pdf(pdf_path)
 
     doc.page_count = classification.page_count
 
-    # Enforce max OCR pages limit
     if classification.page_count > MAX_OCR_PAGES:
         raise ValueError(
             f"Document has {classification.page_count} pages, exceeding the "
@@ -259,58 +264,98 @@ def _process_document(doc, languages: str) -> tuple:
 
     lang_list = [l.strip() for l in languages.split(",")]
 
-    # Get text based on PDF type
-    if classification.pdf_type == PDFType.TEXT_ONLY:
-        text = classification.text_content
-        confidence = 1.0
-    elif classification.pdf_type in (PDFType.IMAGE_HEAVY, PDFType.MIXED):
-        page_images = classifier.render_all_pages_to_images(pdf_path, dpi=300)
-        # Try Tesseract first, fall back to Gemini Vision
-        if PYTESSERACT_AVAILABLE:
-            try:
-                ocr = get_ocr_service()
-                text, confidence = ocr.extract_text_from_images(page_images, languages=lang_list)
-            except Exception as e:
-                logger.warning(f"Tesseract OCR failed, falling back to Gemini Vision: {e}")
-                text, confidence = _gemini_vision_fallback(page_images, doc.doc_type.value)
+    # ── Step 1: Text extraction (depends on mode) ──────────────────────
+
+    if mode == "ai":
+        # AI-only: use embedded PDF text, no OCR
+        text = classification.text_content or ""
+        confidence = 1.0 if text.strip() else 0.0
+
+        # If no embedded text at all, fall back to OCR automatically
+        if not text.strip():
+            logger.info("AI mode but PDF has no embedded text — falling back to OCR")
+            text, confidence = _ocr_extract(
+                classifier, classification, pdf_path, lang_list, doc.doc_type.value
+            )
+
+    elif mode in ("ocr+ai", "ocr+ai+translate"):
+        # OCR modes: use Surya OCR (→ Tesseract fallback) for scanned pages
+        if classification.pdf_type == PDFType.TEXT_ONLY:
+            text = classification.text_content
+            confidence = 1.0
         else:
-            logger.info("Tesseract unavailable, using Gemini Vision for OCR")
-            text, confidence = _gemini_vision_fallback(page_images, doc.doc_type.value)
-    elif classification.pdf_type == PDFType.IMAGE_LIGHT:
-        # Use Gemini Vision directly for small image-based docs
+            text, confidence = _ocr_extract(
+                classifier, classification, pdf_path, lang_list, doc.doc_type.value
+            )
+
+    else:
+        logger.warning(f"Unknown PROCESSING_MODE '{mode}', treating as 'ocr+ai'")
+        text = classification.text_content or ""
+        confidence = 0.5
+
+    # ── Step 2: Field extraction via Gemini AI ─────────────────────────
+
+    # IMAGE_LIGHT: direct Gemini Vision extraction (unchanged)
+    if classification.pdf_type == PDFType.IMAGE_LIGHT and mode != "ai":
         gemini = get_gemini_service()
         page_images = classifier.render_all_pages_to_images(pdf_path, dpi=250)
         prompt = get_extraction_prompt(doc.doc_type.value)
         result = gemini.extract_fields_from_images(page_images, prompt)
-        text = classification.text_content or ""
+        text = text or classification.text_content or ""
         confidence = result.get("confidence", 0.8) if isinstance(result, dict) else 0.8
         fields = result if isinstance(result, dict) and "error" not in result else {}
-        return text, fields, confidence
     else:
-        text = classification.text_content
-        confidence = 0.5
-
-    # Primary: OCR-based regex field extraction (fast, no API calls)
-    from app.services.ocr_field_parser import parse_sale_deed_fields, parse_ec_fields
-    if doc.doc_type.value == "encumbrance_certificate":
-        fields = parse_ec_fields(text)
-    else:
-        fields = parse_sale_deed_fields(text)
-    logger.info(f"OCR parser extracted fields: confidence={fields.get('confidence', 0)}")
-
-    # Fallback: Gemini extraction if OCR parser got low confidence
-    if fields.get("confidence", 0) < 0.3:
-        logger.info("Low OCR parser confidence, trying Gemini extraction as fallback")
-        gemini = get_gemini_service()
-        prompt = get_extraction_prompt(doc.doc_type.value)
-        gemini_fields = gemini.extract_fields_from_text(text, prompt)
-
-        if isinstance(gemini_fields, dict) and not gemini_fields.get("error"):
-            fields = gemini_fields
+        # Primary: fast regex parser
+        from app.services.ocr_field_parser import parse_sale_deed_fields, parse_ec_fields
+        if doc.doc_type.value == "encumbrance_certificate":
+            fields = parse_ec_fields(text)
         else:
-            logger.warning(f"Gemini fallback also failed: {gemini_fields.get('error', 'unknown')}")
+            fields = parse_sale_deed_fields(text)
+        logger.info(f"OCR parser extracted fields: confidence={fields.get('confidence', 0)}")
+
+        # Fallback: Gemini text extraction if regex confidence is low
+        if fields.get("confidence", 0) < 0.3:
+            logger.info("Low OCR parser confidence, trying Gemini extraction")
+            gemini = get_gemini_service()
+            prompt = get_extraction_prompt(doc.doc_type.value)
+            gemini_fields = gemini.extract_fields_from_text(text, prompt)
+            if isinstance(gemini_fields, dict) and not gemini_fields.get("error"):
+                fields = gemini_fields
+            else:
+                logger.warning(
+                    f"Gemini fallback also failed: {gemini_fields.get('error', 'unknown')}"
+                )
+
+    # ── Step 3: Post-Gemini translation (only in ocr+ai+translate mode) ─
+    if mode == "ocr+ai+translate" and isinstance(fields, dict):
+        try:
+            from app.services.indictrans_service import get_indictrans_service
+            trans = get_indictrans_service()
+            fields = trans.translate_fields(fields, languages=lang_list)
+            logger.info("IndicTrans2 post-Gemini field translation completed")
+        except Exception as e:
+            logger.warning(f"IndicTrans2 translation failed (non-fatal): {e}")
 
     return text, fields, confidence
+
+
+def _ocr_extract(classifier, classification, pdf_path, lang_list, doc_type) -> tuple:
+    """Run OCR: Surya OCR → Tesseract fallback → Gemini Vision fallback."""
+    from app.services.pdf_classifier import PDFType
+
+    if classification.pdf_type == PDFType.TEXT_ONLY:
+        return classification.text_content, 1.0
+
+    page_images = classifier.render_all_pages_to_images(pdf_path, dpi=settings.OCR_DPI)
+
+    # Try Surya OCR first (with built-in Tesseract fallback)
+    try:
+        from app.services.surya_ocr_service import get_surya_ocr_service
+        surya = get_surya_ocr_service()
+        return surya.extract_text_from_images(page_images, languages=lang_list)
+    except Exception as e:
+        logger.warning(f"All OCR methods failed, trying Gemini Vision: {e}")
+        return _gemini_vision_fallback(page_images, doc_type)
 
 
 def _gemini_vision_fallback(page_images, doc_type: str) -> tuple:
